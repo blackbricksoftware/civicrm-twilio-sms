@@ -1,0 +1,49 @@
+name: Create Release with Custom Zip
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up PHP (minimum supported, so composer resolves deps every supported version can run)
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+
+      - name: Run tests
+        run: |
+          composer install --no-interaction --no-progress
+          vendor/bin/phpunit
+          rm -rf vendor
+
+      - name: Install Composer dependencies
+        run: composer install --no-dev --optimize-autoloader
+
+      # One top-level directory named after the key, as CiviCRM's extension
+      # downloader (cv dl --url, "install from URL") expects.
+      - name: Create release zip
+        run: |
+          mkdir -p ../build/com.blackbricksoftware.twiliosms
+          rsync -a ./ ../build/com.blackbricksoftware.twiliosms/ \
+            --exclude ".git" \
+            --exclude ".github" \
+            --exclude ".gitignore" \
+            --exclude ".phpunit.cache" \
+            --exclude "tests" \
+            --exclude "phpunit.xml.dist"
+          (cd ../build && zip -r "$GITHUB_WORKSPACE/com.blackbricksoftware.twiliosms.zip" com.blackbricksoftware.twiliosms)
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: com.blackbricksoftware.twiliosms.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

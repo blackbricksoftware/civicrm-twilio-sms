@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<menu>
+  <item>
+    <path>civicrm/admin/twiliosms</path>
+    <page_callback>CRM_Twiliosms_Form_Settings</page_callback>
+    <title>Twilio SMS Settings</title>
+    <access_arguments>administer CiviCRM</access_arguments>
+  </item>
+</menu>

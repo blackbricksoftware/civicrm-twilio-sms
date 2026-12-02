@@ -1,0 +1,53 @@
+<?xml version="1.0"?>
+<extension key="com.blackbricksoftware.twiliosms" type="module">
+  <file>twiliosms</file>
+  <name>Twilio SMS</name>
+  <description>Twilio SMS provider: send through Twilio with API key credentials, verify signed inbound and delivery-status webhooks, and configure everything through environment variables.</description>
+  <license>AGPL-3.0</license>
+  <authors>
+    <author>
+      <name>David Hayes</name>
+      <email>david@blackbrick.software</email>
+      <role>Maintainer</role>
+    </author>
+  </authors>
+  <urls>
+    <url desc="Main Extension Page">https://github.com/blackbricksoftware/civicrm-twilio-sms</url>
+    <url desc="Documentation">https://github.com/blackbricksoftware/civicrm-twilio-sms</url>
+    <url desc="Support">https://github.com/blackbricksoftware/civicrm-twilio-sms/issues</url>
+    <url desc="Licensing">https://www.gnu.org/licenses/agpl-3.0.html</url>
+  </urls>
+  <releaseDate>2026-12-02</releaseDate>
+  <version>0.1.0</version>
+  <develStage>beta</develStage>
+  <compatibility mode="semver">
+    <comments>Semantic versioning. For example, compatibility with "6.1" implies compatibility with "6.2".</comments>
+    <ver>6.10</ver>
+  </compatibility>
+  <php_compatibility mode="list">
+    <comments>Listed versions. For example, specify both "8.1" and "8.2".</comments>
+    <ver>8.3</ver>
+    <ver>8.4</ver>
+    <ver>8.5</ver>
+  </php_compatibility>
+  <smarty_compatibility mode="list">
+    <comments>Listed versions. For example, specify both "4" and "5".</comments>
+    <ver>5</ver>
+  </smarty_compatibility>
+  <comments>SMS provider name: com.blackbricksoftware.twiliosms. Env-driven configuration via CIVICRM_TWILIOSMS_* variables; subscriber-pattern hooks under BlackBrickSoftware\CiviCRMTwilioSms\Subscriber\. See README.md and DESIGN.md.</comments>
+  <classloader>
+    <psr0 prefix="CRM_" path="."/>
+    <psr4 prefix="BlackBrickSoftware\CiviCRMTwilioSms\" path="src"/>
+  </classloader>
+  <civix>
+    <namespace>CRM/Twiliosms</namespace>
+    <format>26.10.3</format>
+  </civix>
+  <mixins>
+    <mixin>menu-xml@1.0.0</mixin>
+    <mixin>mgd-php@2.0.0</mixin>
+    <mixin>setting-php@1.0.0</mixin>
+    <mixin>smarty@1.0.3</mixin>
+    <mixin>scan-classes@1.0.0</mixin>
+  </mixins>
+</extension>

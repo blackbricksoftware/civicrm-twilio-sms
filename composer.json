@@ -1,0 +1,40 @@
+{
+    "name": "blackbricksoftware/civicrm-twilio-sms",
+    "description": "Twilio SMS provider for CiviCRM with API key credentials, signed inbound webhooks, env-driven configuration and subscriber-pattern hooks.",
+    "type": "civicrm-ext",
+    "license": "AGPL-3.0",
+    "authors": [
+        {
+            "name": "David Hayes",
+            "email": "david@blackbrick.software"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/blackbricksoftware/civicrm-twilio-sms/issues"
+    },
+    "require": {
+        "php": "^8.3"
+    },
+    "conflict": {
+        "guzzlehttp/guzzle": "<7"
+    },
+    "require-dev": {
+        "guzzlehttp/guzzle": "^7.8",
+        "phpunit/phpunit": "^12"
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "BlackBrickSoftware\\CiviCRMTwilioSms\\": "src/",
+            "BlackBrickSoftware\\CiviCRMTwilioSms\\Tests\\": "tests/phpunit/"
+        }
+    },
+    "scripts": {
+        "test": "phpunit"
+    },
+    "config": {
+        "sort-packages": true,
+        "platform": {
+            "php": "8.3.0"
+        }
+    }
+}
