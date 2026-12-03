@@ -8,7 +8,7 @@ use PHPUnit\Framework\TestCase;
 
 final class RequestValidatorTest extends TestCase {
 
-  private const TOKEN = '12345';
+  private const SECRET = '12345';
   private const URL = 'https://mycompany.com/myapp.php?foo=1&bar=2';
   private const PARAMS = [
     'CallSid' => 'CA1234567890ABCDE',
@@ -22,41 +22,41 @@ final class RequestValidatorTest extends TestCase {
    * The example from Twilio's helper-library test suites.
    */
   public function testKnownSignature(): void {
-    $this->assertSame('RSOYDt4T1cUTdK1PDd93/VVr8B8=', RequestValidator::computeSignature(self::TOKEN, self::URL, self::PARAMS));
+    $this->assertSame('RSOYDt4T1cUTdK1PDd93/VVr8B8=', RequestValidator::computeSignature(self::SECRET, self::URL, self::PARAMS));
   }
 
   public function testParameterOrderDoesNotMatter(): void {
     $reversed = array_reverse(self::PARAMS, TRUE);
     $this->assertSame(
-      RequestValidator::computeSignature(self::TOKEN, self::URL, self::PARAMS),
-      RequestValidator::computeSignature(self::TOKEN, self::URL, $reversed),
+      RequestValidator::computeSignature(self::SECRET, self::URL, self::PARAMS),
+      RequestValidator::computeSignature(self::SECRET, self::URL, $reversed),
     );
   }
 
   public function testValidSignatureAcceptedAndTamperingRejected(): void {
-    $signature = RequestValidator::computeSignature(self::TOKEN, self::URL, self::PARAMS);
-    $this->assertTrue(RequestValidator::isValid($signature, [self::TOKEN], [self::URL], self::PARAMS));
+    $signature = RequestValidator::computeSignature(self::SECRET, self::URL, self::PARAMS);
+    $this->assertTrue(RequestValidator::isValid($signature, [self::SECRET], [self::URL], self::PARAMS));
 
     $tampered = ['Digits' => '9999'] + self::PARAMS;
-    $this->assertFalse(RequestValidator::isValid($signature, [self::TOKEN], [self::URL], $tampered));
-    $this->assertFalse(RequestValidator::isValid($signature, [self::TOKEN], [self::URL . '&x=1'], self::PARAMS));
+    $this->assertFalse(RequestValidator::isValid($signature, [self::SECRET], [self::URL], $tampered));
+    $this->assertFalse(RequestValidator::isValid($signature, [self::SECRET], [self::URL . '&x=1'], self::PARAMS));
     $this->assertFalse(RequestValidator::isValid($signature, ['54321'], [self::URL], self::PARAMS));
-    $this->assertFalse(RequestValidator::isValid('', [self::TOKEN], [self::URL], self::PARAMS));
+    $this->assertFalse(RequestValidator::isValid('', [self::SECRET], [self::URL], self::PARAMS));
     $this->assertFalse(RequestValidator::isValid($signature, [], [self::URL], self::PARAMS));
     $this->assertFalse(RequestValidator::isValid($signature, [''], [self::URL], self::PARAMS));
   }
 
   public function testAnyOfSeveralSecretsAndUrls(): void {
-    $signature = RequestValidator::computeSignature(self::TOKEN, self::URL, self::PARAMS);
-    $this->assertTrue(RequestValidator::isValid($signature, ['old-token', self::TOKEN], ['https://elsewhere.example/x', self::URL], self::PARAMS));
+    $signature = RequestValidator::computeSignature(self::SECRET, self::URL, self::PARAMS);
+    $this->assertTrue(RequestValidator::isValid($signature, ['old-secret', self::SECRET], ['https://elsewhere.example/x', self::URL], self::PARAMS));
   }
 
   public function testDefaultPortVariants(): void {
     $withPort = 'https://mycompany.com:443/myapp.php?foo=1&bar=2';
-    $signedWithPort = RequestValidator::computeSignature(self::TOKEN, $withPort, self::PARAMS);
-    $signedWithout = RequestValidator::computeSignature(self::TOKEN, self::URL, self::PARAMS);
-    $this->assertTrue(RequestValidator::isValid($signedWithPort, [self::TOKEN], [self::URL], self::PARAMS));
-    $this->assertTrue(RequestValidator::isValid($signedWithout, [self::TOKEN], [$withPort], self::PARAMS));
+    $signedWithPort = RequestValidator::computeSignature(self::SECRET, $withPort, self::PARAMS);
+    $signedWithout = RequestValidator::computeSignature(self::SECRET, self::URL, self::PARAMS);
+    $this->assertTrue(RequestValidator::isValid($signedWithPort, [self::SECRET], [self::URL], self::PARAMS));
+    $this->assertTrue(RequestValidator::isValid($signedWithout, [self::SECRET], [$withPort], self::PARAMS));
     $this->assertSame(
       ['http://example.org:8080/a?b=1', 'http://example.org/a?b=1'],
       RequestValidator::portVariants('http://example.org:8080/a?b=1'),
@@ -65,8 +65,8 @@ final class RequestValidatorTest extends TestCase {
 
   public function testRepeatedParametersSortedAndDeduplicated(): void {
     $url = 'https://example.org/hook';
-    $signature = RequestValidator::computeSignature(self::TOKEN, $url, ['MediaUrl' => ['b', 'a', 'b']]);
-    $this->assertSame(base64_encode(hash_hmac('sha1', $url . 'MediaUrla' . 'MediaUrlb', self::TOKEN, TRUE)), $signature);
+    $signature = RequestValidator::computeSignature(self::SECRET, $url, ['MediaUrl' => ['b', 'a', 'b']]);
+    $this->assertSame(base64_encode(hash_hmac('sha1', $url . 'MediaUrla' . 'MediaUrlb', self::SECRET, TRUE)), $signature);
   }
 
   public function testSha256(): void {
@@ -81,18 +81,18 @@ final class RequestValidatorTest extends TestCase {
   public function testJsonBodyHash(): void {
     $body = '{"property": "value", "boolean": true}';
     $url = 'https://mycompany.com/myapp.php?bodySHA256=' . hash('sha256', $body);
-    $signature = RequestValidator::computeSignature(self::TOKEN, $url);
-    $this->assertTrue(RequestValidator::isValid($signature, [self::TOKEN], [$url], [], $body));
-    $this->assertFalse(RequestValidator::isValid($signature, [self::TOKEN], [$url], [], $body . ' '));
-    $this->assertFalse(RequestValidator::isValid($signature, [self::TOKEN], [$url], [], NULL));
+    $signature = RequestValidator::computeSignature(self::SECRET, $url);
+    $this->assertTrue(RequestValidator::isValid($signature, [self::SECRET], [$url], [], $body));
+    $this->assertFalse(RequestValidator::isValid($signature, [self::SECRET], [$url], [], $body . ' '));
+    $this->assertFalse(RequestValidator::isValid($signature, [self::SECRET], [$url], [], NULL));
   }
 
   public function testBodyNotCoveredBySignatureIsRejected(): void {
     // A URL-only signature (as Twilio makes for GET webhooks) does not cover a body.
     $url = 'https://mycompany.com/myapp.php?foo=1&bar=2';
-    $signature = RequestValidator::computeSignature(self::TOKEN, $url);
-    $this->assertTrue(RequestValidator::isValid($signature, [self::TOKEN], [$url]));
-    $this->assertFalse(RequestValidator::isValid($signature, [self::TOKEN], [$url], [], '{"From":"+15005550010","Body":"hi"}'));
+    $signature = RequestValidator::computeSignature(self::SECRET, $url);
+    $this->assertTrue(RequestValidator::isValid($signature, [self::SECRET], [$url]));
+    $this->assertFalse(RequestValidator::isValid($signature, [self::SECRET], [$url], [], '{"From":"+15005550010","Body":"hi"}'));
   }
 
   public function testSettingsHeader(): void {

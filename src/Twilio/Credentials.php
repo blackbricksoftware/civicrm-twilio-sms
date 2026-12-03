@@ -4,11 +4,12 @@ declare(strict_types = 1);
 namespace BlackBrickSoftware\CiviCRMTwilioSms\Twilio;
 
 /**
- * What the REST client authenticates with.
+ * What the REST client authenticates with: an API key.
  *
- * $username is an API key SID (SK…) with its secret, or an Account SID (AC…)
- * with the account's auth token. $source says where the values came from, in
- * words fit for an error message (never the values themselves).
+ * $username is the API key SID (SK…) and $password its secret; $accountSid
+ * is the account (AC…) the key belongs to. $source says where the values
+ * came from, in words fit for an error message (never the values
+ * themselves).
  */
 final class Credentials {
 
@@ -19,10 +20,6 @@ final class Credentials {
     public readonly string $password,
     public readonly string $source,
   ) {}
-
-  public function usesApiKey(): bool {
-    return str_starts_with($this->username, 'SK');
-  }
 
   /**
    * Keep the secret out of var_dump()/print_r() output and debug logs.

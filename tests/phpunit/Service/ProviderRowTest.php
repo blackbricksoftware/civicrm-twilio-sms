@@ -18,49 +18,49 @@ final class ProviderRowTest extends TestCase {
     $this->assertSame(3, $row->id);
     $this->assertSame('u', $row->username);
     $this->assertTrue($row->isActive);
-    $this->assertSame([Sids::FROM], $row->fromNumbers());
-    $this->assertSame(Sids::FROM, $row->fromFor(Sids::TO));
+    $this->assertSame(Sids::FROM, $row->from());
+    $this->assertFalse($row->hasSeveralFromNumbers());
     $this->assertSame('Twilio SMS provider "Main line" (id 3)', $row->label());
   }
 
-  public function testSeveralFromNumbersAreStablePerRecipient(): void {
-    $row = $this->row('From=+15005550006 | +15005550007|+15005550008|');
-    $this->assertSame(['+15005550006', '+15005550007', '+15005550008'], $row->fromNumbers());
-    $picks = [];
-    for ($i = 0; $i < 200; $i++) {
-      $to = '+1500555' . str_pad((string) $i, 4, '0', STR_PAD_LEFT);
-      $pick = $row->fromFor($to);
-      $this->assertSame($pick, $row->fromFor($to), 'same recipient, same sender');
-      $this->assertSame($pick, $row->fromFor(' ' . substr($to, 0, 5) . '-' . substr($to, 5)), 'formatting does not change the sender');
-      $picks[$pick] = TRUE;
+  public function testSeveralFromNumbersGiveNoSender(): void {
+    foreach (['From=+15005550006|+15005550007', 'From=+15005550006 | +15005550007 |', 'From=|+15005550006||+15005550007'] as $params) {
+      $row = $this->row($params);
+      $this->assertTrue($row->hasSeveralFromNumbers(), $params);
+      $this->assertNull($row->from(), $params);
     }
-    $this->assertCount(3, $picks, 'recipients are spread over all numbers');
   }
 
-  public function testSenderDoesNotDependOnHowTheNumberIsWritten(): void {
-    $row = $this->row('From=+15005550006|+15005550007|+15005550008|+15005550009|+15005550011');
-    for ($i = 0; $i < 100; $i++) {
-      $line = str_pad((string) $i, 4, '0', STR_PAD_LEFT);
-      $pick = $row->fromFor('+1500555' . $line);
-      // As CiviCRM passes phones: stored format, digits only, with or without the country code.
-      foreach (['(500) 555-' . $line, '500555' . $line, '1500555' . $line, '+1 500 555 ' . $line] as $written) {
-        $this->assertSame($pick, $row->fromFor($written), $written);
-      }
+  /**
+   * A stray separator does not make one number several.
+   */
+  public function testEmptyFromEntriesAreIgnored(): void {
+    foreach (['From=+15005550006|', 'From=+15005550006 | ', 'From=|+15005550006', 'From= | +15005550006 ||'] as $params) {
+      $row = $this->row($params);
+      $this->assertFalse($row->hasSeveralFromNumbers(), $params);
+      $this->assertSame(Sids::FROM, $row->from(), $params);
     }
-    // Trunk-prefix national format against international.
-    $this->assertSame($row->fromFor('+33 6 12 34 56 78'), $row->fromFor('06 12 34 56 78'));
+    foreach (['From=|', 'From= | | '] as $params) {
+      $row = $this->row($params);
+      $this->assertFalse($row->hasSeveralFromNumbers(), $params);
+      $this->assertNull($row->from(), $params);
+    }
   }
 
   public function testMessagingServiceSuppressesFrom(): void {
     $row = $this->row("From=+15005550006\nMessagingServiceSid=" . Sids::MESSAGING_SERVICE);
     $this->assertSame(Sids::MESSAGING_SERVICE, $row->messagingServiceSid());
-    $this->assertNull($row->fromFor(Sids::TO));
-    $this->assertSame([Sids::FROM], $row->fromNumbers());
+    $this->assertNull($row->from());
   }
 
   public function testNoSender(): void {
-    $this->assertNull($this->row('')->fromFor(Sids::TO));
-    $this->assertSame([], $this->row('From=')->fromNumbers());
+    $this->assertNull($this->row('')->from());
+    $this->assertNull($this->row('From=')->from());
+    $this->assertFalse($this->row('')->hasSeveralFromNumbers());
+  }
+
+  public function testFromNameIsCaseInsensitive(): void {
+    $this->assertSame(Sids::FROM, $this->row('from = ' . Sids::FROM)->from());
   }
 
   public function testNone(): void {

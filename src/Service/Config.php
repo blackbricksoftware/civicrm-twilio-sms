@@ -9,6 +9,10 @@ namespace BlackBrickSoftware\CiviCRMTwilioSms\Service;
  * All reads go through Civi::settings(), so CiviCRM's own resolution order
  * applies: env var (`global_name`) → $civicrm_setting → DB → default.
  * isOverridden() lets the settings form freeze env-managed fields.
+ *
+ * Secrets saved from the settings page are stored encrypted (Crypto); they
+ * are decrypted here, and plain text (from the environment, or saved before
+ * encryption) is read as it is.
  */
 class Config {
 
@@ -20,7 +24,6 @@ class Config {
     'twiliosms_account_sid',
     'twiliosms_api_key_sid',
     'twiliosms_api_key_secret',
-    'twiliosms_webhook_auth_token',
     'twiliosms_webhook_shared_key',
     'twiliosms_webhook_base_url',
     'twiliosms_status_callbacks',
@@ -35,10 +38,9 @@ class Config {
     'twiliosms_test_mode',
   ];
 
-  /** Never shown back in the UI. */
+  /** Never shown back in the UI; stored encrypted when saved from it. */
   public const SECRET_SETTINGS = [
     'twiliosms_api_key_secret',
-    'twiliosms_webhook_auth_token',
     'twiliosms_webhook_shared_key',
   ];
 
@@ -47,7 +49,6 @@ class Config {
     'twiliosms_account_sid' => 'CIVICRM_TWILIOSMS_ACCOUNT_SID',
     'twiliosms_api_key_sid' => 'CIVICRM_TWILIOSMS_API_KEY_SID',
     'twiliosms_api_key_secret' => 'CIVICRM_TWILIOSMS_API_KEY_SECRET',
-    'twiliosms_webhook_auth_token' => 'CIVICRM_TWILIOSMS_WEBHOOK_AUTH_TOKEN',
     'twiliosms_webhook_shared_key' => 'CIVICRM_TWILIOSMS_WEBHOOK_SHARED_KEY',
     'twiliosms_webhook_base_url' => 'CIVICRM_TWILIOSMS_WEBHOOK_BASE_URL',
     'twiliosms_status_callbacks' => 'CIVICRM_TWILIOSMS_STATUS_CALLBACKS',
@@ -55,6 +56,16 @@ class Config {
     'twiliosms_environment_lockdown' => 'CIVICRM_TWILIOSMS_ENVIRONMENT_LOCKDOWN',
     'twiliosms_test_mode' => 'CIVICRM_TWILIOSMS_TEST_MODE',
   ];
+
+  /**
+   * A setting earlier versions had. Its stored values are deleted on upgrade
+   * (CRM_Twiliosms_Upgrader), and System Status reports its environment
+   * variable while that is still set.
+   */
+  public const RETIRED_SETTING = 'twiliosms_webhook_auth_token';
+  public const RETIRED_ENV = 'CIVICRM_TWILIOSMS_WEBHOOK_AUTH_TOKEN';
+
+  public function __construct(protected readonly Crypto $crypto) {}
 
   public function get(string $key): mixed {
     return \Civi::settings()->get($key);
@@ -76,33 +87,44 @@ class Config {
     return $this->readString('twiliosms_api_key_sid');
   }
 
+  /**
+   * @throws ConfigurationException when the stored secret cannot be decrypted
+   */
   public function apiKeySecret(): string {
-    return $this->readString('twiliosms_api_key_secret');
+    return $this->readSecret('twiliosms_api_key_secret');
+  }
+
+  /**
+   * Whether an API key secret is set (without decrypting it).
+   */
+  public function hasApiKeySecret(): bool {
+    return $this->readString('twiliosms_api_key_secret') !== '';
   }
 
   /**
    * Site-wide API key credentials are complete: every provider sends with them.
    */
   public function siteCredentialsComplete(): bool {
-    return $this->accountSid() !== '' && $this->apiKeySid() !== '' && $this->apiKeySecret() !== '';
+    return $this->accountSid() !== '' && $this->apiKeySid() !== '' && $this->hasApiKeySecret();
   }
 
   /**
-   * Auth tokens to check webhook signatures against.
+   * SharedKey secrets to check webhook signatures against. The setting may
+   * hold several, separated by commas or whitespace, for rotation.
    *
    * @return string[]
-   */
-  public function webhookAuthTokens(): array {
-    return $this->readList('twiliosms_webhook_auth_token');
-  }
-
-  /**
-   * SharedKey secrets to check SharedKey-signed webhooks against.
    *
-   * @return string[]
+   * @throws ConfigurationException when the stored secret cannot be decrypted
    */
   public function webhookSharedKeys(): array {
-    return $this->readList('twiliosms_webhook_shared_key');
+    return preg_split('/[\s,]+/', $this->readSecret('twiliosms_webhook_shared_key'), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+  }
+
+  /**
+   * Whether a webhook SharedKey secret is set (without decrypting it).
+   */
+  public function hasWebhookSharedKey(): bool {
+    return $this->readString('twiliosms_webhook_shared_key') !== '';
   }
 
   /**
@@ -160,18 +182,28 @@ class Config {
     return $this->environmentLockdown() && $this->environment() !== 'Production';
   }
 
+  /**
+   * Whether an environment variable is set, even to an empty value. Its
+   * value is not read.
+   */
+  public function envIsSet(string $name): bool {
+    return getenv($name) !== FALSE;
+  }
+
   protected function readString(string $key): string {
     $value = $this->get($key);
     return is_scalar($value) ? trim((string) $value) : '';
   }
 
   /**
-   * Comma- or whitespace-separated list.
-   *
-   * @return string[]
+   * @throws ConfigurationException
    */
-  protected function readList(string $key): array {
-    return preg_split('/[\s,]+/', $this->readString($key), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+  protected function readSecret(string $key): string {
+    $value = $this->readString($key);
+    if ($value === '') {
+      return '';
+    }
+    return trim($this->crypto->decrypt($value, sprintf('The stored %s setting', $key)));
   }
 
   /**

@@ -3,6 +3,7 @@ declare(strict_types = 1);
 
 use BlackBrickSoftware\CiviCRMTwilioSms\Service\CallbackUrls;
 use BlackBrickSoftware\CiviCRMTwilioSms\Service\Config;
+use BlackBrickSoftware\CiviCRMTwilioSms\Service\Crypto;
 use CRM_Twiliosms_ExtensionUtil as E;
 
 /**
@@ -12,7 +13,9 @@ use CRM_Twiliosms_ExtensionUtil as E;
  * var (CIVICRM_TWILIOSMS_*) is set are frozen by
  * BlackBrickSoftware\CiviCRMTwilioSms\Subscriber\SettingsFormSubscriber.
  * Secrets are password inputs that are never filled in: leaving one blank
- * keeps the stored value, and a "clear" checkbox removes it.
+ * keeps the stored value, and a "clear" checkbox removes it. A secret saved
+ * here is stored encrypted with CiviCRM's credential key (CIVICRM_CRED_KEYS),
+ * as CiviCRM stores the SMTP password.
  */
 class CRM_Twiliosms_Form_Settings extends CRM_Core_Form {
 
@@ -34,8 +37,6 @@ class CRM_Twiliosms_Form_Settings extends CRM_Core_Form {
     $this->add('text', 'twiliosms_api_key_sid', E::ts('API key SID'), ['size' => 40, 'placeholder' => 'SK…', 'autocomplete' => 'off']);
     $this->add('password', 'twiliosms_api_key_secret', E::ts('API key secret'), ['size' => 40, 'autocomplete' => 'new-password'] + $this->secretPlaceholder('twiliosms_api_key_secret'));
     $this->addClearCheckbox('twiliosms_api_key_secret', E::ts('Clear the stored API key secret'));
-    $this->add('password', 'twiliosms_webhook_auth_token', E::ts('Webhook auth token'), ['size' => 40, 'autocomplete' => 'new-password'] + $this->secretPlaceholder('twiliosms_webhook_auth_token'));
-    $this->addClearCheckbox('twiliosms_webhook_auth_token', E::ts('Clear the stored webhook auth token'));
     $this->add('password', 'twiliosms_webhook_shared_key', E::ts('Webhook SharedKey secret'), ['size' => 40, 'autocomplete' => 'new-password'] + $this->secretPlaceholder('twiliosms_webhook_shared_key'));
     $this->addClearCheckbox('twiliosms_webhook_shared_key', E::ts('Clear the stored SharedKey secret'));
     $this->add('text', 'twiliosms_webhook_base_url', E::ts('Public webhook base URL'), ['size' => 60, 'placeholder' => 'https://proxy.example.org/sms']);
@@ -87,6 +88,7 @@ class CRM_Twiliosms_Form_Settings extends CRM_Core_Form {
   public function postProcess(): void {
     $values = $this->exportValues();
     $config = \Civi::service(Config::class);
+    $crypto = \Civi::service(Crypto::class);
     $settings = \Civi::settings();
     $ignored = 0;
 
@@ -104,7 +106,7 @@ class CRM_Twiliosms_Form_Settings extends CRM_Core_Form {
       if ($config->isSecret($name)) {
         $value = trim((string) ($values[$name] ?? ''));
         if ($value !== '') {
-          $settings->set($name, $value);
+          $settings->set($name, $crypto->encrypt($value));
         }
         continue;
       }

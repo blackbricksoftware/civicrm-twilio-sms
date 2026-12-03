@@ -6,11 +6,10 @@ namespace BlackBrickSoftware\CiviCRMTwilioSms\Twilio;
 /**
  * Twilio webhook signatures (the X-Twilio-Signature request header).
  *
- * Twilio signs each webhook request with a secret: the auth token of the
- * account that owns the phone number (HMAC-SHA1), or, when the account's
- * webhook settings say so, a SharedKey secret (HMAC-SHA1 or HMAC-SHA256). A
- * SharedKey-signed request names the key and algorithm in the
- * X-Twilio-Webhooks-Signature-Settings header.
+ * Twilio signs each webhook request with a secret and an HMAC algorithm. A
+ * request signed with a webhook SharedKey names the key and the algorithm
+ * (HMAC-SHA1 or HMAC-SHA256) in the X-Twilio-Webhooks-Signature-Settings
+ * header.
  *
  * The signed string is the full URL Twilio requested, followed by every POST
  * parameter sorted by name and appended as name + value with no delimiters;
@@ -61,9 +60,9 @@ final class RequestValidator {
    * Parses the X-Twilio-Webhooks-Signature-Settings header.
    *
    * @return array{key: string, algorithm: string}|null NULL when the header
-   *   is absent or empty, meaning the request was signed with the auth token
-   *   (HMAC_SHA1). The algorithm is upper-cased; it may be one this class
-   *   does not support.
+   *   is absent or empty, meaning the request was not signed with a
+   *   SharedKey. The algorithm is upper-cased (HMAC_SHA1 when the header
+   *   names none); it may be one this class does not support.
    */
   public static function parseSettingsHeader(string $header): ?array {
     if (trim($header) === '') {

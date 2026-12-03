@@ -3,21 +3,24 @@ declare(strict_types = 1);
 
 namespace BlackBrickSoftware\CiviCRMTwilioSms\Tests\Webhook;
 
+use BlackBrickSoftware\CiviCRMTwilioSms\Service\Log;
 use BlackBrickSoftware\CiviCRMTwilioSms\Tests\Fake\FakeActivityRepository;
 use BlackBrickSoftware\CiviCRMTwilioSms\Tests\Fake\FakeConfig;
+use BlackBrickSoftware\CiviCRMTwilioSms\Tests\Fake\FakeCrypto;
 use BlackBrickSoftware\CiviCRMTwilioSms\Tests\Fake\FakeLog;
-use BlackBrickSoftware\CiviCRMTwilioSms\Tests\Fake\FakeProviderRows;
 use BlackBrickSoftware\CiviCRMTwilioSms\Tests\Fake\Sids;
 use BlackBrickSoftware\CiviCRMTwilioSms\Twilio\RequestValidator;
 use BlackBrickSoftware\CiviCRMTwilioSms\Webhook\Request;
 use BlackBrickSoftware\CiviCRMTwilioSms\Webhook\WebhookHandler;
 use BlackBrickSoftware\CiviCRMTwilioSms\Webhook\WebhookVerifier;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class WebhookHandlerTest extends TestCase {
 
-  private const TOKEN = 'auth-token';
+  private const SECRET = 'shared-secret';
   private const URI = '/civicrm/sms/callback?provider=com.blackbricksoftware.twiliosms';
+  private const SETTINGS = 'key=webhooks_sharedkey_01,algorithm=HMAC_SHA256';
 
   private FakeActivityRepository $activities;
   private FakeLog $log;
@@ -25,15 +28,15 @@ final class WebhookHandlerTest extends TestCase {
   /** @var array<int, array{0: string, 1: string, 2: ?string}> */
   private array $recorded = [];
 
-  private function handler(array $settings = ['twiliosms_webhook_auth_token' => self::TOKEN]): WebhookHandler {
+  private function handler(array $settings = ['twiliosms_webhook_shared_key' => self::SECRET]): WebhookHandler {
     $this->activities = new FakeActivityRepository();
     $this->log = new FakeLog();
-    return new WebhookHandler(new WebhookVerifier(new FakeConfig($settings), new FakeProviderRows()), $this->activities, $this->log);
+    return new WebhookHandler(new WebhookVerifier(new FakeConfig($settings)), $this->activities, $this->log);
   }
 
-  private function request(array $params, string $uri = self::URI, ?string $signature = NULL): Request {
-    $signature ??= RequestValidator::computeSignature(self::TOKEN, 'https://crm.example.org' . $uri, $params);
-    return new Request('POST', 'crm.example.org', $uri, TRUE, 'application/x-www-form-urlencoded', http_build_query($params), $params, $signature, '192.0.2.1');
+  private function request(array $params, string $uri = self::URI, ?string $signature = NULL, string $settings = self::SETTINGS): Request {
+    $signature ??= RequestValidator::computeSignature(self::SECRET, 'https://crm.example.org' . $uri, $params, 'HMAC_SHA256');
+    return new Request('POST', 'crm.example.org', $uri, TRUE, 'application/x-www-form-urlencoded', http_build_query($params), $params, $signature, '192.0.2.1', $settings);
   }
 
   private function recorder(): \Closure {
@@ -55,6 +58,36 @@ final class WebhookHandlerTest extends TestCase {
     $this->assertSame(403, $response->status);
     $this->assertSame([], $this->recorded);
     $this->assertSame(['warning'], $this->log->levels());
+  }
+
+  public function testRequestNotSignedWithSharedKeyRejected(): void {
+    $handler = $this->handler();
+    $params = ['MessageSid' => Sids::MESSAGE, 'From' => Sids::TO, 'Body' => 'x'];
+    $signature = RequestValidator::computeSignature(self::SECRET, 'https://crm.example.org' . self::URI, $params);
+    $response = $handler->inbound($this->request($params, self::URI, $signature, ''), $this->recorder());
+    $this->assertSame(403, $response->status);
+    $this->assertSame([], $this->recorded);
+    $this->assertSame(['warning'], $this->log->levels());
+    $this->assertSame(WebhookVerifier::NOT_SHARED_KEY, $this->log->entries[0][2]['reason']);
+    $this->assertStringContainsString('must be signed with a SharedKey', Log::interpolate($this->log->entries[0][1], $this->log->entries[0][2]));
+  }
+
+  /**
+   * The algorithm comes from a request header; Twilio signs only with the
+   * two it documents, so another is the request's fault, not the site's.
+   */
+  public function testUnsupportedAlgorithmIsLoggedAsWarning(): void {
+    $response = $this->handler()->inbound($this->request(['From' => Sids::TO, 'Body' => 'x'], self::URI, 'abc', 'key=webhooks_sharedkey_01,algorithm=HMAC_MD5'), $this->recorder());
+    $this->assertSame(403, $response->status);
+    $this->assertSame([], $this->recorded);
+    $this->assertSame(['warning'], $this->log->levels());
+    $this->assertSame(WebhookVerifier::BAD_ALGORITHM, $this->log->entries[0][2]['reason']);
+  }
+
+  public function testUndecryptableSecretIsLoggedAsError(): void {
+    $response = $this->handler(['twiliosms_webhook_shared_key' => FakeCrypto::token(self::SECRET, 'old-key')])->inbound($this->request(['From' => Sids::TO, 'Body' => 'x']), $this->recorder());
+    $this->assertSame(403, $response->status);
+    $this->assertSame(['error'], $this->log->levels());
   }
 
   public function testNoSecretIsLoggedAsError(): void {
@@ -119,6 +152,56 @@ final class WebhookHandlerTest extends TestCase {
   public function testDeliveredKeepsOtherSubjects(): void {
     $handler = $this->handler();
     $this->activities->deliveries[Sids::MESSAGE] = ['id' => 42, 'status' => 'Unreachable', 'subject' => 'SMS undelivered list review'];
+    $handler->status($this->request(['MessageSid' => Sids::MESSAGE, 'MessageStatus' => 'delivered']));
+    $this->assertSame([[42, 'Completed', NULL]], $this->activities->updates);
+  }
+
+  /**
+   * Twilio may report that the recipient opted out only in a later status
+   * (as for messages sent through a Messaging Service). The subject says so,
+   * and how they opt back in.
+   */
+  #[DataProvider('optOuts')]
+  public function testOptedOutRecipientIsExplained(string $status, string $code, string $expected): void {
+    $handler = $this->handler();
+    $this->activities->deliveries[Sids::MESSAGE] = ['id' => 42, 'status' => 'Completed', 'subject' => NULL];
+    $handler->status($this->request(['MessageSid' => Sids::MESSAGE, 'MessageStatus' => $status, 'ErrorCode' => $code]));
+    $this->assertSame([[42, 'Unreachable', $expected]], $this->activities->updates);
+    $this->assertLessThanOrEqual(255, mb_strlen($expected), 'fits civicrm_activity.subject');
+  }
+
+  /**
+   * A later "delivered" clears the opt-out note like any failure note.
+   */
+  #[DataProvider('optOuts')]
+  public function testDeliveredAfterOptOutClearsTheNote(string $status, string $code, string $subject): void {
+    $handler = $this->handler();
+    $this->activities->deliveries[Sids::MESSAGE] = ['id' => 42, 'status' => 'Unreachable', 'subject' => $subject];
+    $handler->status($this->request(['MessageSid' => Sids::MESSAGE, 'MessageStatus' => 'delivered']));
+    $this->assertSame([[42, 'Completed', '']], $this->activities->updates);
+  }
+
+  public static function optOuts(): array {
+    return [
+      'failed, 21610' => ['failed', '21610', 'SMS failed: the recipient opted out by texting STOP or another opt-out keyword; they can text START to opt back in (Twilio error 21610)'],
+      'undelivered, 30630' => ['undelivered', '30630', 'SMS undelivered: the recipient opted out by texting STOP or another opt-out keyword; they can text START to opt back in (Twilio error 30630)'],
+    ];
+  }
+
+  /**
+   * Other codes keep the plain note, 30004 ("Message blocked") included:
+   * an opt-out is only one of its causes.
+   */
+  public function testOtherErrorCodesKeepThePlainNote(): void {
+    $handler = $this->handler();
+    $this->activities->deliveries[Sids::MESSAGE] = ['id' => 42, 'status' => 'Completed', 'subject' => NULL];
+    $handler->status($this->request(['MessageSid' => Sids::MESSAGE, 'MessageStatus' => 'undelivered', 'ErrorCode' => '30004']));
+    $this->assertSame([[42, 'Unreachable', 'SMS undelivered (Twilio error 30004)']], $this->activities->updates);
+  }
+
+  public function testDeliveredKeepsSubjectsThatOnlyResembleTheOptOutNote(): void {
+    $handler = $this->handler();
+    $this->activities->deliveries[Sids::MESSAGE] = ['id' => 42, 'status' => 'Unreachable', 'subject' => 'SMS failed: the recipient opted out, call them instead'];
     $handler->status($this->request(['MessageSid' => Sids::MESSAGE, 'MessageStatus' => 'delivered']));
     $this->assertSame([[42, 'Completed', NULL]], $this->activities->updates);
   }

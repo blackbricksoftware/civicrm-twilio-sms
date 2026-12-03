@@ -15,7 +15,6 @@ class FakeConfig extends Config {
     'twiliosms_account_sid' => '',
     'twiliosms_api_key_sid' => '',
     'twiliosms_api_key_secret' => '',
-    'twiliosms_webhook_auth_token' => '',
     'twiliosms_webhook_shared_key' => '',
     'twiliosms_webhook_base_url' => '',
     'twiliosms_status_callbacks' => TRUE,
@@ -27,12 +26,16 @@ class FakeConfig extends Config {
   /**
    * @param array $values setting name => value
    * @param string[] $overridden setting names supplied by the environment
+   * @param string[] $envVars names of the environment variables that are set
    */
   public function __construct(
     public array $values = [],
     public string $env = 'Production',
     public array $overridden = [],
+    ?FakeCrypto $crypto = NULL,
+    public array $envVars = [],
   ) {
+    parent::__construct($crypto ?? new FakeCrypto());
     $this->values += self::DEFAULTS;
   }
 
@@ -50,6 +53,10 @@ class FakeConfig extends Config {
 
   public function environment(): string {
     return $this->env;
+  }
+
+  public function envIsSet(string $name): bool {
+    return in_array($name, $this->envVars, TRUE);
   }
 
 }

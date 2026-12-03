@@ -49,7 +49,20 @@ final class ClientTest extends TestCase {
       $this->assertSame(21211, $e->twilioCode);
       $this->assertSame("Twilio error 21211: The 'To' number is not a valid phone number. (HTTP 400)", $e->getMessage());
       $this->assertFalse($e->isAuthenticationFailure());
+      $this->assertFalse($e->isOptOut());
     }
+  }
+
+  public function testOptOut(): void {
+    foreach ([21610, 30630] as $code) {
+      $e = ApiException::fromResponse(400, ['code' => $code, 'message' => 'Attempt to send to unsubscribed recipient', 'status' => 400]);
+      $this->assertTrue($e->isOptOut(), (string) $code);
+      $this->assertSame(sprintf('Twilio error %d: Attempt to send to unsubscribed recipient (HTTP 400)', $code), $e->getMessage());
+    }
+    foreach ([30004, 21211, NULL] as $code) {
+      $this->assertFalse(ApiException::fromResponse(400, ['code' => $code, 'message' => 'x'])->isOptOut(), (string) $code);
+    }
+    $this->assertFalse(ApiException::transport(new \RuntimeException('timed out'))->isOptOut());
   }
 
   public function testAuthenticationFailure(): void {

@@ -5,15 +5,22 @@ namespace BlackBrickSoftware\CiviCRMTwilioSms\Webhook;
 
 use BlackBrickSoftware\CiviCRMTwilioSms\Service\ActivityRepository;
 use BlackBrickSoftware\CiviCRMTwilioSms\Service\Log;
+use BlackBrickSoftware\CiviCRMTwilioSms\Twilio\ErrorCodes;
 use BlackBrickSoftware\CiviCRMTwilioSms\Twilio\RequestValidator;
 use CRM_Twiliosms_ExtensionUtil as E;
 
 /**
  * Handles the two webhooks Twilio calls: an incoming message, and a status
  * update for a message this provider sent. Each request's signature is
- * checked first; unsigned or mis-signed requests get 403 and change nothing.
+ * checked first (WebhookVerifier); requests that are unsigned, mis-signed or
+ * not signed with a SharedKey get 403 and change nothing.
  */
 class WebhookHandler {
+
+  /**
+   * civicrm_activity.subject is varchar(255).
+   */
+  private const SUBJECT_MAX_LENGTH = 255;
 
   public function __construct(
     private readonly WebhookVerifier $verifier,
@@ -89,9 +96,7 @@ class WebhookHandler {
       $currentSubject = trim((string) $activity['subject']);
       if (DeliveryStatus::isFailure($twilioStatus) && $currentSubject === '') {
         $code = preg_replace('/\D+/', '', (string) $request->param('ErrorCode')) ?? '';
-        $subject = $code !== ''
-          ? E::ts('SMS %1 (Twilio error %2)', [1 => $twilioStatus, 2 => $code])
-          : E::ts('SMS %1', [1 => $twilioStatus]);
+        $subject = self::failureSubject($twilioStatus, $code);
       }
       elseif (!DeliveryStatus::isFailure($twilioStatus) && $this->isFailureSubject($currentSubject)) {
         // Delivered after all: drop the failure note this handler wrote.
@@ -124,16 +129,41 @@ class WebhookHandler {
       'reason' => $result,
       'settings' => $request->signatureSettings !== '' ? ' (' . RequestValidator::SETTINGS_HEADER . ': ' . $request->signatureSettings . ')' : '',
     ];
-    // A missing secret or unsupported algorithm is this site's configuration
-    // to fix; a missing or wrong signature is the request's problem.
-    $misconfigured = in_array($result, [WebhookVerifier::NO_AUTH_TOKEN, WebhookVerifier::NO_SHARED_KEY, WebhookVerifier::BAD_ALGORITHM], TRUE);
-    if ($misconfigured) {
+    // A missing or unreadable secret is this site's configuration to fix; a
+    // missing or wrong signature, one not made with a SharedKey, or an
+    // algorithm Twilio does not sign with, is refused like any bad signature.
+    if (in_array($result, WebhookVerifier::MISCONFIGURED, TRUE)) {
       $this->log->error('rejected {kind} from {ip}: {reason}{settings}', $context);
     }
     else {
       $this->log->warning('rejected {kind} from {ip}: {reason}{settings}', $context);
     }
     return Response::forbidden();
+  }
+
+  /**
+   * The note for a delivery that failed with Twilio status $status and error
+   * $code (digits, or '' when Twilio gave none).
+   */
+  private static function failureSubject(string $status, string $code): string {
+    if ($code === '') {
+      return E::ts('SMS %1', [1 => $status]);
+    }
+    if (ErrorCodes::isOptOut((int) $code)) {
+      return self::optOutSubject($status, (int) $code);
+    }
+    return E::ts('SMS %1 (Twilio error %2)', [1 => $status, 2 => $code]);
+  }
+
+  /**
+   * The note for a recipient who opted out: they texted STOP (or another
+   * opt-out keyword) to the sender, and Twilio refuses messages to them until
+   * they text START. Cut to fit the subject column, should a translation be
+   * longer.
+   */
+  private static function optOutSubject(string $status, int $code): string {
+    $subject = E::ts('SMS %1: the recipient opted out by texting STOP or another opt-out keyword; they can text START to opt back in (Twilio error %2)', [1 => $status, 2 => $code]);
+    return trim(mb_substr($subject, 0, self::SUBJECT_MAX_LENGTH));
   }
 
   /**
@@ -144,6 +174,11 @@ class WebhookHandler {
       $note = E::ts('SMS %1', [1 => $status]);
       if ($subject === $note || str_starts_with($subject, $note . ' (')) {
         return TRUE;
+      }
+      foreach (ErrorCodes::OPT_OUT as $code) {
+        if ($subject === self::optOutSubject($status, $code)) {
+          return TRUE;
+        }
       }
     }
     return FALSE;

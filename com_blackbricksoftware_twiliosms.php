@@ -83,9 +83,10 @@ class com_blackbricksoftware_twiliosms extends CRM_SMS_Provider {
     }
     catch (SendFailure $e) {
       $log = Civi::service(Log::class);
-      // Refusals by the allowed-recipients list or lockdown are expected on
-      // non-production copies; anything else needs fixing.
-      $e->isRefusal()
+      // Expected outcomes are warnings: refusals by the allowed-recipients
+      // list or lockdown (as on non-production copies), and recipients who
+      // opted out with Twilio. Anything else needs fixing.
+      $e->isExpected()
         ? $log->warning('message not sent: {error}', ['error' => $e->getMessage()])
         : $log->error('message not sent: {error}', ['error' => $e->getMessage()]);
       throw new CRM_Core_Exception($e->getMessage(), 0, [], $e);
@@ -131,20 +132,24 @@ class com_blackbricksoftware_twiliosms extends CRM_SMS_Provider {
   }
 
   /**
-   * The numbers this provider row sends from (its From API parameter).
+   * The number this provider row sends from (its From API parameter), as a
+   * list of at most one: empty when the row sends through a Messaging
+   * Service or has no single From.
    *
    * @return string[]
    */
   public function fromNumbers(): array {
-    return $this->row->fromNumbers();
+    $from = $this->row->from();
+    return $from === NULL ? [] : [$from];
   }
 
   /**
-   * The From number a message to $to is sent from; NULL when the row sends
-   * through a Messaging Service or has no From.
+   * The number a message to $to is sent from: the row's From, the same for
+   * every recipient. NULL when the row sends through a Messaging Service
+   * (Twilio then chooses) or has no single From.
    */
   public function fromNumberFor(string $to): ?string {
-    return $this->row->fromFor(MessageSender::cleanNumber($to));
+    return $this->row->from();
   }
 
   private function respond(Response $response): void {

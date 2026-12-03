@@ -19,4 +19,10 @@ final class Sids {
   public const FROM = '+15005550006';
   public const TO = '+15005550010';
 
+  /** Twilio test credentials: a To number that has opted out (error 21610). */
+  public const OPTED_OUT = '+15005550004';
+
+  /** Twilio test credentials: an invalid To number (error 21211). */
+  public const INVALID = '+15005550001';
+
 }

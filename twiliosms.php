@@ -9,6 +9,7 @@ use BlackBrickSoftware\CiviCRMTwilioSms\Service;
 use BlackBrickSoftware\CiviCRMTwilioSms\Subscriber;
 use BlackBrickSoftware\CiviCRMTwilioSms\Twilio;
 use BlackBrickSoftware\CiviCRMTwilioSms\Webhook;
+use Symfony\Component\Config\Resource\FileResource;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Reference;
@@ -22,12 +23,23 @@ use Symfony\Component\DependencyInjection\Reference;
  * webhooks are the SMS provider itself (com_blackbricksoftware_twiliosms.php)
  * and are not subscribers.
  *
+ * CiviCRM compiles the container and caches it. This file is registered as
+ * one of its resources, so that a site checking them
+ * (CIVICRM_CONTAINER_CACHE=auto, the default) rebuilds it when the file
+ * changes. A container cached before the file was registered, or on a site
+ * that never checks, is rebuilt only by clearing CiviCRM's caches, which the
+ * README says to do after every deploy.
+ *
  * @link https://docs.civicrm.org/dev/en/latest/hooks/hook_civicrm_container/
  */
 function twiliosms_civicrm_container(ContainerBuilder $container): void {
+  $container->addResource(new FileResource(__FILE__));
   foreach ([
+    Service\Crypto::class,
     Service\Config::class,
+    Service\SettingsStore::class,
     Service\ProviderRows::class,
+    Service\StoredSecrets::class,
     Service\CredentialResolver::class,
     Service\RecipientGuard::class,
     Service\CallbackUrls::class,
@@ -35,6 +47,7 @@ function twiliosms_civicrm_container(ContainerBuilder $container): void {
     Service\ActivityRepository::class,
     Service\ProviderLifecycle::class,
     Service\Log::class,
+    Service\SystemStatus::class,
     Webhook\WebhookVerifier::class,
     Webhook\WebhookHandler::class,
   ] as $class) {
@@ -48,7 +61,8 @@ function twiliosms_civicrm_container(ContainerBuilder $container): void {
     // Comment any line to disable the feature.
     ->addMethodCall('addSubscriber', [new Definition(Subscriber\SettingsFormSubscriber::class, [$config])])                                                                          // freeze env-managed fields, mask secrets
     ->addMethodCall('addSubscriber', [new Definition(Subscriber\NavigationMenuSubscriber::class)])                                                                                   // Administer › System Settings › Twilio SMS
-    ->addMethodCall('addSubscriber', [new Definition(Subscriber\SystemCheckSubscriber::class, [$config, new Reference(Service\ProviderRows::class), new Reference(Service\CredentialResolver::class), new Reference(Webhook\WebhookVerifier::class)])]) // status checks: credentials, webhook token, senders, lockdown
+    ->addMethodCall('addSubscriber', [new Definition(Subscriber\SystemCheckSubscriber::class, [new Reference(Service\SystemStatus::class)])])                                        // status checks: credentials, senders, webhook SharedKey, stored secrets, lockdown
+    ->addMethodCall('addSubscriber', [new Definition(Subscriber\SecretEncryptionSubscriber::class, [new Reference(Service\StoredSecrets::class)])])                                  // encrypt provider passwords, show them decrypted on the provider form, re-key (keep on once any is encrypted)
   ;
 }
 

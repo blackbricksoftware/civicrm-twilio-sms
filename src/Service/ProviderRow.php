@@ -7,13 +7,16 @@ namespace BlackBrickSoftware\CiviCRMTwilioSms\Service;
  * One civicrm_sms_provider row that uses this provider.
  *
  * API Parameters this provider reads (names are case-insensitive):
- *  - From: the sending number (or alphanumeric sender ID). Several numbers
- *    may be given separated by "|": each recipient is then always sent from
- *    the same one of them, chosen from the recipient's number.
+ *  - From: the number (or alphanumeric sender ID) the row sends from. One
+ *    row sends from one number: a site with several numbers has one row
+ *    per number.
  *  - MessagingServiceSid: a Twilio Messaging Service (MG…) to send through
  *    instead; Twilio then chooses the sender and From is not sent.
- *  - AccountSid: the account (AC…) that owns an API key given as this row's
+ *  - AccountSid: the account (AC…) that owns the API key given as this row's
  *    Username, when no site-wide account SID is configured.
+ *
+ * $password is the value as stored, which may be encrypted
+ * (CredentialResolver decrypts it).
  */
 final class ProviderRow {
 
@@ -59,39 +62,31 @@ final class ProviderRow {
     return ApiParams::get($this->apiParams, $name);
   }
 
-  /**
-   * @return string[] the From value split on "|"
-   */
-  public function fromNumbers(): array {
-    $numbers = array_map('trim', explode('|', $this->param('From')));
-    return array_values(array_filter($numbers, fn(string $n): bool => $n !== ''));
-  }
-
   public function messagingServiceSid(): string {
     return $this->param('MessagingServiceSid');
   }
 
   /**
-   * The From number a message to $to goes out from: always the same one for
-   * the same recipient. NULL when the row sends through a Messaging Service
-   * or has no From.
+   * Whether the From API parameter lists several numbers ("|"-separated),
+   * which this provider does not accept on a row that sends from its From
+   * (one without a Messaging Service). Empty entries are not numbers, so
+   * "+15005550006|" lists one.
    */
-  public function fromFor(string $to): ?string {
-    if ($this->messagingServiceSid() !== '') {
+  public function hasSeveralFromNumbers(): bool {
+    return count($this->fromEntries()) > 1;
+  }
+
+  /**
+   * The number this row sends from: its From API parameter, without a
+   * stray "|". NULL when the row sends through a Messaging Service, has no
+   * From, or lists several numbers in it.
+   */
+  public function from(): ?string {
+    $entries = $this->fromEntries();
+    if ($this->messagingServiceSid() !== '' || count($entries) !== 1) {
       return NULL;
     }
-    $numbers = $this->fromNumbers();
-    if ($numbers === []) {
-      return NULL;
-    }
-    if (count($numbers) === 1) {
-      return $numbers[0];
-    }
-    // The last 9 digits: the same for a number written with or without its
-    // country code or trunk prefix ("(500) 555-0006", "+1 500 555 0006",
-    // "0612345678", "+33 6 12 34 56 78"), as CiviCRM passes phones as stored.
-    $key = substr(preg_replace('/\D+/', '', $to) ?? '', -9);
-    return $numbers[abs(crc32($key)) % count($numbers)];
+    return $entries[0];
   }
 
   /**
@@ -102,6 +97,16 @@ final class ProviderRow {
       return 'Twilio SMS provider';
     }
     return sprintf('Twilio SMS provider "%s" (id %d)', $this->title, $this->id);
+  }
+
+  /**
+   * The non-empty "|"-separated entries of the From API parameter.
+   *
+   * @return string[]
+   */
+  private function fromEntries(): array {
+    $entries = array_map('trim', explode('|', $this->param('From')));
+    return array_values(array_filter($entries, fn(string $entry): bool => $entry !== ''));
   }
 
   public function __debugInfo(): array {

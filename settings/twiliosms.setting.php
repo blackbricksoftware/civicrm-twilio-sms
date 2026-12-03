@@ -11,6 +11,11 @@ use CRM_Twiliosms_ExtensionUtil as E;
  * the field read-only, masking secrets
  * (BlackBrickSoftware\CiviCRMTwilioSms\Subscriber\SettingsFormSubscriber).
  *
+ * The two secrets are stored encrypted with CiviCRM's credential key
+ * however they are written (the settings page, the Setting API,
+ * Civi::settings()->set()): their post_change callback stores a plain-text
+ * value again, encrypted.
+ *
  * The one exception is twiliosms_suspended_provider_ids at the end: internal
  * state kept by the extension itself, not configuration.
  */
@@ -45,23 +50,12 @@ return [
     'default' => '',
     'html_type' => 'password',
     'title' => E::ts('Twilio API key secret'),
-    'description' => E::ts('Secret of the API key above. Prefer the CIVICRM_TWILIOSMS_API_KEY_SECRET environment variable to storing it in the database.'),
+    'description' => E::ts('Secret of the API key above. Prefer the CIVICRM_TWILIOSMS_API_KEY_SECRET environment variable to storing it in the database; when stored in the database it is encrypted with CiviCRM\'s credential key (CIVICRM_CRED_KEYS).'),
     'is_domain' => 1,
     'is_contact' => 0,
     'is_env_loadable' => TRUE,
     'global_name' => 'CIVICRM_TWILIOSMS_API_KEY_SECRET',
-  ],
-  'twiliosms_webhook_auth_token' => [
-    'name' => 'twiliosms_webhook_auth_token',
-    'type' => 'String',
-    'default' => '',
-    'html_type' => 'password',
-    'title' => E::ts('Webhook auth token'),
-    'description' => E::ts('Auth token of the Twilio account (or subaccount) that owns the phone numbers. Unless the account signs webhooks with a SharedKey (below), Twilio signs every webhook request with it, and requests whose X-Twilio-Signature does not match are rejected. Used only to check signatures, never to send. Separate several tokens with commas to accept each while rotating.'),
-    'is_domain' => 1,
-    'is_contact' => 0,
-    'is_env_loadable' => TRUE,
-    'global_name' => 'CIVICRM_TWILIOSMS_WEBHOOK_AUTH_TOKEN',
+    'post_change' => ['BlackBrickSoftware\\CiviCRMTwilioSms\\Service\\StoredSecrets::onSecretSettingChange'],
   ],
   'twiliosms_webhook_shared_key' => [
     'name' => 'twiliosms_webhook_shared_key',
@@ -69,11 +63,12 @@ return [
     'default' => '',
     'html_type' => 'password',
     'title' => E::ts('Webhook SharedKey secret'),
-    'description' => E::ts('Secret of a Twilio webhook SharedKey. Requests Twilio signs with a SharedKey (they carry the X-Twilio-Webhooks-Signature-Settings header) are checked against it, with HMAC-SHA1 or HMAC-SHA256 as the header says, so the site does not need the account auth token. Separate several secrets with commas to accept each while rotating.'),
+    'description' => E::ts('Secret of the Twilio webhook SharedKey that signs the webhooks Twilio sends to this site (through a webhook Setting, applied by a webhook Rule: the DEFAULT Rule, or one that matches the site\'s callback URL). Only requests signed with a SharedKey are accepted: they carry the X-Twilio-Webhooks-Signature-Settings header and are checked against this secret, with HMAC-SHA1 or HMAC-SHA256 as the header says. Separate several secrets with commas to accept each while rotating. When stored in the database it is encrypted with CiviCRM\'s credential key (CIVICRM_CRED_KEYS).'),
     'is_domain' => 1,
     'is_contact' => 0,
     'is_env_loadable' => TRUE,
     'global_name' => 'CIVICRM_TWILIOSMS_WEBHOOK_SHARED_KEY',
+    'post_change' => ['BlackBrickSoftware\\CiviCRMTwilioSms\\Service\\StoredSecrets::onSecretSettingChange'],
   ],
   'twiliosms_webhook_base_url' => [
     'name' => 'twiliosms_webhook_base_url',

@@ -68,4 +68,31 @@ class ProviderRows {
       ->execute();
   }
 
+  /**
+   * The password stored on row $id (possibly encrypted) when that row uses
+   * this provider; NULL when it does not.
+   */
+  public function storedPassword(int $id): ?string {
+    $row = SmsProvider::get(FALSE)
+      ->addSelect('password')
+      ->addWhere('id', '=', $id)
+      ->addWhere('name', '=', Config::PROVIDER_NAME)
+      ->execute()
+      ->first();
+    return $row === NULL ? NULL : (string) ($row['password'] ?? '');
+  }
+
+  /**
+   * Replaces the stored password of one of this provider's rows, with no
+   * hooks: used to encrypt or re-key the value already there. Rows of other
+   * providers are never changed.
+   */
+  public function setStoredPassword(int $id, #[\SensitiveParameter] string $password): void {
+    \CRM_Core_DAO::executeQuery('UPDATE civicrm_sms_provider SET password = %1 WHERE id = %2 AND name = %3', [
+      1 => [$password, 'String'],
+      2 => [$id, 'Positive'],
+      3 => [Config::PROVIDER_NAME, 'String'],
+    ]);
+  }
+
 }

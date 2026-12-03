@@ -39,4 +39,12 @@ final class ApiException extends \RuntimeException {
     return $this->httpStatus === 401 || $this->twilioCode === 20003;
   }
 
+  /**
+   * Twilio refused the message because the recipient opted out of texts
+   * from the sender.
+   */
+  public function isOptOut(): bool {
+    return ErrorCodes::isOptOut($this->twilioCode);
+  }
+
 }
